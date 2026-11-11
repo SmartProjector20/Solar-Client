@@ -736,6 +736,21 @@ Selecting 'No' will ignore this warning and continue installation.</value>
   <data name="Menu.Integrations.QueryServerLocation.Title" xml:space="preserve">
     <value>Query server details</value>
   </data>
+  <data name="Menu.Integrations.SolarOverlay.Title" xml:space="preserve">
+    <value>Solar Overlay</value>
+  </data>
+  <data name="Menu.Integrations.SolarOverlay.EnableHud.Title" xml:space="preserve">
+    <value>Enable Solar HUD</value>
+  </data>
+  <data name="Menu.Integrations.SolarOverlay.EnableHud.Description" xml:space="preserve">
+    <value>Shows widgets such as your keystrokes and ping on top of Roblox. Press Shift+Tab in-game to open the Solar menu, where they can be switched on and off and moved around.</value>
+  </data>
+  <data name="Menu.Integrations.SolarOverlay.ServerRegion.Title" xml:space="preserve">
+    <value>Enable Server Region Display (RoValra)</value>
+  </data>
+  <data name="Menu.Integrations.SolarOverlay.ServerRegion.Description" xml:space="preserve">
+    <value>Shows where your server is located on the HUD via [rovalra.com]({0}). Your server's IP address is sent to look this up. Requires activity tracking.</value>
+  </data>
   <data name="Menu.Integrations.Title" xml:space="preserve">
     <value>Integrations</value>
   </data>

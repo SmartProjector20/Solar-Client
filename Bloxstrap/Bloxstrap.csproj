@@ -19,6 +19,7 @@
     
   <ItemGroup>
     <Resource Include="Bloxstrap.ico" />
+    <Resource Include="..\Images\solarnewedited.png" Link="Resources\solarnewedited.png" />
     <Resource Include="Resources\BootstrapperStyles\TerminalDialog\Powershell.png" />
     <Resource Include="Resources\BootstrapperStyles\TwentyFiveDialog\PlayerLogo.png" />
     <Resource Include="Resources\BootstrapperStyles\TwentyFiveDialog\Roblox.png" />

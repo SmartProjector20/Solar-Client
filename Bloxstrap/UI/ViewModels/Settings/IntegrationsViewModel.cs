@@ -100,13 +100,45 @@ namespace Bloxstrap.UI.ViewModels.Settings
                     DisableAppPatchEnabled = value;
                     DiscordActivityEnabled = value;
                     DiscordActivityJoinEnabled = value;
+                    SolarServerRegionEnabled = value;
 
                     OnPropertyChanged(nameof(ShowServerDetailsEnabled));
                     OnPropertyChanged(nameof(DisableAppPatchEnabled));
                     OnPropertyChanged(nameof(DiscordActivityEnabled));
                     OnPropertyChanged(nameof(DiscordActivityJoinEnabled));
+                    OnPropertyChanged(nameof(SolarServerRegionEnabled));
                 }
+
+                OnPropertyChanged(nameof(SolarServerRegionAllowed));
             }
+        }
+
+        public bool SolarHudEnabled
+        {
+            get => App.Settings.Prop.EnableSolarHud;
+            set
+            {
+                App.Settings.Prop.EnableSolarHud = value;
+
+                if (!value)
+                {
+                    SolarServerRegionEnabled = value;
+                    OnPropertyChanged(nameof(SolarServerRegionEnabled));
+                }
+
+                OnPropertyChanged(nameof(SolarServerRegionAllowed));
+            }
+        }
+
+        /// <summary>
+        /// The server's address is read by the activity tracker, so the region can't be shown without it
+        /// </summary>
+        public bool SolarServerRegionAllowed => SolarHudEnabled && ActivityTrackingEnabled;
+
+        public bool SolarServerRegionEnabled
+        {
+            get => App.Settings.Prop.EnableSolarServerRegion;
+            set => App.Settings.Prop.EnableSolarServerRegion = value;
         }
 
         public bool ShowServerDetailsEnabled

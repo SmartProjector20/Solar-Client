@@ -41,6 +41,21 @@
             <ui:ToggleSwitch IsChecked="{Binding DisableAppPatchEnabled, Mode=TwoWay}" />
         </controls:OptionControl>
 
+        <TextBlock Text="{x:Static resources:Strings.Menu_Integrations_SolarOverlay_Title}" FontSize="20" FontWeight="Medium" Margin="0,16,0,0" />
+
+        <controls:OptionControl
+            Header="{x:Static resources:Strings.Menu_Integrations_SolarOverlay_EnableHud_Title}"
+            Description="{x:Static resources:Strings.Menu_Integrations_SolarOverlay_EnableHud_Description}">
+            <ui:ToggleSwitch IsChecked="{Binding SolarHudEnabled, Mode=TwoWay}" />
+        </controls:OptionControl>
+
+        <controls:OptionControl
+            Header="{x:Static resources:Strings.Menu_Integrations_SolarOverlay_ServerRegion_Title}"
+            Description="{Binding Source={x:Static resources:Strings.Menu_Integrations_SolarOverlay_ServerRegion_Description}, Converter={StaticResource StringFormatConverter}, ConverterParameter='https://www.rovalra.com'}"
+            IsEnabled="{Binding SolarServerRegionAllowed, Mode=OneWay}">
+            <ui:ToggleSwitch IsChecked="{Binding SolarServerRegionEnabled, Mode=TwoWay}" />
+        </controls:OptionControl>
+
         <TextBlock Text="{x:Static resources:Strings.Common_DiscordRichPresence}" FontSize="20" FontWeight="Medium" Margin="0,16,0,0" />
         <controls:MarkdownTextBlock MarkdownText="{Binding Source={x:Static resources:Strings.Menu_Integrations_RequiresActivityTracking}, Converter={StaticResource StringFormatConverter}, ConverterParameter='https://github.com/bloxstraplabs/bloxstrap/wiki/What-is-activity-tracking%3F#discord-rich-presence'}" TextWrapping="Wrap" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
 

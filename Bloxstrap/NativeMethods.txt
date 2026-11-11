@@ -12,3 +12,12 @@ SHObjectProperties
 GetCursorPos
 MoveWindow
 GetWindowRect
+GetClientRect
+ClientToScreen
+GetForegroundWindow
+IsWindow
+IsIconic
+RegisterHotKey
+UnregisterHotKey
+GetAsyncKeyState
+VIRTUAL_KEY

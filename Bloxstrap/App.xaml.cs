@@ -59,6 +59,8 @@ namespace Bloxstrap
 
         public static readonly JsonManager<RobloxState> RobloxState = new();
 
+        public static readonly JsonManager<SolarOverlaySettings> OverlaySettings = new();
+
         public static readonly RemoteDataManager RemoteData = new();
 
         public static readonly FastFlagManager FastFlags = new();

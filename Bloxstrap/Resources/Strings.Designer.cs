@@ -4583,6 +4583,51 @@ namespace Bloxstrap.Resources {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to Solar Overlay.
+        /// </summary>
+        public static string Menu_Integrations_SolarOverlay_Title {
+            get {
+                return ResourceManager.GetString("Menu.Integrations.SolarOverlay.Title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Enable Solar HUD.
+        /// </summary>
+        public static string Menu_Integrations_SolarOverlay_EnableHud_Title {
+            get {
+                return ResourceManager.GetString("Menu.Integrations.SolarOverlay.EnableHud.Title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Shows widgets such as your keystrokes and ping on top of Roblox. Press Shift+Tab in-game to open the Solar menu, where they can be switched on and off and moved around..
+        /// </summary>
+        public static string Menu_Integrations_SolarOverlay_EnableHud_Description {
+            get {
+                return ResourceManager.GetString("Menu.Integrations.SolarOverlay.EnableHud.Description", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Enable Server Region Display (RoValra).
+        /// </summary>
+        public static string Menu_Integrations_SolarOverlay_ServerRegion_Title {
+            get {
+                return ResourceManager.GetString("Menu.Integrations.SolarOverlay.ServerRegion.Title", resourceCulture);
+            }
+        }
+
+        /// <summary>
+        ///   Looks up a localized string similar to Shows where your server is located on the HUD via [rovalra.com]({0}). Your server&apos;s IP address is sent to look this up. Requires activity tracking..
+        /// </summary>
+        public static string Menu_Integrations_SolarOverlay_ServerRegion_Description {
+            get {
+                return ResourceManager.GetString("Menu.Integrations.SolarOverlay.ServerRegion.Description", resourceCulture);
+            }
+        }
+
+        /// <summary>
         ///   Looks up a localized string similar to When in-game, you&apos;ll be able to see where your server is located via [rovalra.com]({0}). Additional server information may be sent..
         /// </summary>
         public static string Menu_Integrations_QueryServerLocation_Description {

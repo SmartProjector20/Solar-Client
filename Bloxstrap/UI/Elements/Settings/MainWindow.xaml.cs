@@ -62,6 +62,10 @@ namespace Bloxstrap.UI.Elements.Settings
                     fastflags.PageType = typeof(FastFlagsDisabled);
             });
 
+            // "-menu fastflags" opens straight onto the FastFlags page, which is how the Solar overlay gets there
+            if (App.LaunchSettings.MenuFlag.Data == "fastflags")
+                lastPage = fastflags.PageType;
+
             if (lastPage != null)
                 SafeNavigate(lastPage);
 

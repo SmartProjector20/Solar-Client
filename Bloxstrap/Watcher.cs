@@ -1,5 +1,6 @@
 ﻿using Bloxstrap.AppData;
 using Bloxstrap.Integrations;
+using Bloxstrap.UI.Elements.Overlay;
 
 namespace Bloxstrap
 {
@@ -10,6 +11,8 @@ namespace Bloxstrap
         private readonly WatcherData? _watcherData;
         
         private readonly NotifyIconWrapper? _notifyIcon;
+
+        private readonly OverlayWindow? _overlayWindow;
 
         public readonly ActivityWatcher? ActivityWatcher;
 
@@ -80,6 +83,15 @@ namespace Bloxstrap
             }
 
             _notifyIcon = new(this);
+
+            if (App.Settings.Prop.EnableSolarHud && _watcherData.Handle != 0)
+            {
+                // nothing else uses this, so it's only read once it's known to be needed
+                App.OverlaySettings.Load(false);
+
+                _overlayWindow = new(_watcherData.Handle, _watcherData.ProcessId, ActivityWatcher);
+                _overlayWindow.Start();
+            }
         }
 
         public void KillRobloxProcess() => CloseProcess(_watcherData!.ProcessId, true);
@@ -139,6 +151,7 @@ namespace Bloxstrap
         {
             App.Logger.WriteLine("Watcher::Dispose", "Disposing Watcher");
 
+            _overlayWindow?.Dispatcher.Invoke(_overlayWindow.Close);
             _notifyIcon?.Dispose();
             RichPresence?.Dispose();
 

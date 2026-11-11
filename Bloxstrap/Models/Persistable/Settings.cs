@@ -64,6 +64,10 @@ namespace Bloxstrap.Models.Persistable
         public bool ShowServerDetails { get; set; } = false;
         public ObservableCollection<CustomIntegration> CustomIntegrations { get; set; } = new();
 
+        // solar overlay configuration
+        public bool EnableSolarHud { get; set; } = false;
+        public bool EnableSolarServerRegion { get; set; } = false;
+
         // mod preset configuration
         public bool UseDisableAppPatch { get; set; } = false;
     }
