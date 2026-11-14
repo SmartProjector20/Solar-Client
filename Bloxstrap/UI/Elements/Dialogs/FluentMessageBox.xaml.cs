@@ -24,7 +24,7 @@ namespace Bloxstrap.UI.Elements.Dialogs
         {
             InitializeComponent();
 
-            Title = App.ProjectName;
+            Title = App.ProjectDisplayName;
             RootTitleBar.Title = Title;
 
             string? iconFilename = null;
@@ -58,7 +58,7 @@ namespace Bloxstrap.UI.Elements.Dialogs
             else
                 IconImage.Source = new BitmapImage(new Uri($"pack://application:,,,/Resources/MessageBox/{iconFilename}.png"));
 
-            Title = App.ProjectName;
+            Title = App.ProjectDisplayName;
             MessageTextBlock.Text = message;
             MessageTextBlock.MarkdownText = message;
             ButtonOne.Visibility = Visibility.Collapsed;

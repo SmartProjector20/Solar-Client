@@ -6,14 +6,17 @@
     <Nullable>enable</Nullable>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>True</UseWindowsForms>
-    <ApplicationIcon>Bloxstrap.ico</ApplicationIcon>
+    <ApplicationIcon>SolarClient.ico</ApplicationIcon>
     <Version>3.2.1</Version>
     <FileVersion>3.2.1</FileVersion>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-	<AssemblyName>Fishstrap</AssemblyName>
-    <Product>$(AssemblyName)</Product>
+    <AssemblyName>SolarClient</AssemblyName>
+    <Product>Solar Client</Product>
+    <Title>Solar Client</Title>
+    <!-- what Task Manager and the file's properties show -->
+    <AssemblyTitle>Solar Client</AssemblyTitle>
     <RootNamespace>Bloxstrap</RootNamespace>
 
     <!-- the Solar overlay's browser needs WebView2's native loader, which a single-file build otherwise leaves out of the exe -->
@@ -21,7 +24,7 @@
   </PropertyGroup>
     
   <ItemGroup>
-    <Resource Include="Bloxstrap.ico" />
+    <Resource Include="SolarClient.ico" />
     <Resource Include="..\Images\solarnewedited.png" Link="Resources\solarnewedited.png" />
     <Resource Include="Resources\BootstrapperStyles\TerminalDialog\Powershell.png" />
     <Resource Include="Resources\BootstrapperStyles\TwentyFiveDialog\PlayerLogo.png" />

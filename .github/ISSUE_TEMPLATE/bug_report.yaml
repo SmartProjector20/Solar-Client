@@ -5,8 +5,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Fishstrap Version
-      description: "What version of Fishstrap are you using?"
+      label: Solar Client Version
+      description: "What version of Solar Client are you using?"
       placeholder: "v2.9.0.0"
     validations:
       required: true
@@ -30,7 +30,7 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Fishstrap Log
-      description: If you're getting a Fishstrap Exception error, upload your log file here. Otherwise, just leave it empty.
+      label: Solar Client Log
+      description: If you're getting a Solar Client Exception error, upload your log file here. Otherwise, just leave it empty.
       value: "N/A"
       render: text

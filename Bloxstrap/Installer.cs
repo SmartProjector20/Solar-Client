@@ -14,9 +14,9 @@ namespace Bloxstrap
         /// </summary>
         private const bool OpenReleaseNotes = true;
 
-        private static string DesktopShortcut => Path.Combine(Paths.Desktop, $"{App.ProjectName}.lnk");
+        private static string DesktopShortcut => Path.Combine(Paths.Desktop, $"{App.ProjectDisplayName}.lnk");
 
-        private static string StartMenuShortcut => Path.Combine(Paths.WindowsStartMenu, $"{App.ProjectName}.lnk");
+        private static string StartMenuShortcut => Path.Combine(Paths.WindowsStartMenu, $"{App.ProjectDisplayName}.lnk");
 
         public string BloxstrapInstallDirectory = Path.Combine(Paths.LocalAppData, "Bloxstrap"); // default directory for bloxstrap
                                                                                                  // TODO dynamically fetch from uninstall/player registry keys
@@ -75,7 +75,7 @@ namespace Bloxstrap
             using (var uninstallKey = Registry.CurrentUser.CreateSubKey(App.UninstallKey))
             {
                 uninstallKey.SetValueSafe("DisplayIcon", $"{Paths.Application},0");
-                uninstallKey.SetValueSafe("DisplayName", App.ProjectName);
+                uninstallKey.SetValueSafe("DisplayName", App.ProjectDisplayName);
 
                 uninstallKey.SetValueSafe("DisplayVersion", App.Version);
 
@@ -660,7 +660,7 @@ namespace Bloxstrap
             {
 #pragma warning disable CS0162 // Unreachable code detected
                 if (OpenReleaseNotes)
-                    Utilities.ShellExecute($"https://wiki.fishstrap.app/patch-notes/v{currentVer.Replace(".", "-")}");
+                    Utilities.ShellExecute($"https://github.com/{App.ProjectRepository}/releases/tag/v{currentVer}");
 #pragma warning restore CS0162 // Unreachable code detected
             }
             else

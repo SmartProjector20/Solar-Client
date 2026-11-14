@@ -26,6 +26,6 @@ jobs:
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
-        #name: Fishstrap (Debug) (${{ github.sha }})
-        path: .\Bloxstrap\bin\Debug\net8.0-windows10.0.17763.0\win-x64\publish\Fishstrap.exe
+        #name: Solar Client (Debug) (${{ github.sha }})
+        path: .\Bloxstrap\bin\Debug\net8.0-windows10.0.17763.0\win-x64\publish\SolarClient.exe
         archive: false

@@ -26,8 +26,8 @@ jobs:
     - name: Upload Artifact
       uses: actions/upload-artifact@v7
       with:
-        #name: Fishstrap (Release) (${{ github.sha }})
-        path: .\Bloxstrap\bin\Release\net8.0-windows10.0.17763.0\win-x64\publish\Fishstrap.exe
+        #name: Solar Client (Release) (${{ github.sha }})
+        path: .\Bloxstrap\bin\Release\net8.0-windows10.0.17763.0\win-x64\publish\SolarClient.exe
         archive: false
 
   release:
@@ -41,18 +41,18 @@ jobs:
       - name: Download artifact
         uses: actions/download-artifact@v8
         #with:
-        #  name: Fishstrap (Release) (${{ github.sha }})
+        #  name: Solar Client (Release) (${{ github.sha }})
         #  path: release
 
       #- name: Rename binaries
-      #  run: mv release/Fishstrap.exe Fishstrap.exe
+      #  run: mv release/SolarClient.exe SolarClient.exe
 
       - name: Create release
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          files: Fishstrap.exe
-          name: Fishstrap ${{ github.ref_name }}
+          files: SolarClient.exe
+          name: Solar Client ${{ github.ref_name }}
           fail_on_unmatched_files: true
 
   release-test:
@@ -66,16 +66,16 @@ jobs:
       - name: Download artifact
         uses: actions/download-artifact@v8
         #with:
-        #  name: Fishstrap (Release) (${{ github.sha }})
+        #  name: Solar Client (Release) (${{ github.sha }})
         #  path: release
 
       #- name: Rename binaries
-      #  run: mv release/Fishstrap.exe Fishstrap.exe
+      #  run: mv release/SolarClient.exe SolarClient.exe
 
       - name: Create release
         uses: softprops/action-gh-release@v3
         with:
           draft: true
-          files: Fishstrap.exe
-          name: Fishstrap ${{ github.ref_name }}
+          files: SolarClient.exe
+          name: Solar Client ${{ github.ref_name }}
           fail_on_unmatched_files: true

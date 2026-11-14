@@ -13,16 +13,25 @@ namespace Bloxstrap
     /// </summary>
     public partial class App : Application
     {
+        // ProjectName is the name things go by under the hood: the exe and its process, the install folder,
+        // registry keys and mutexes. It has to match the AssemblyName, or checks for the running process break.
+        // ProjectDisplayName is what people see.
 #if QA_BUILD
-        public const string ProjectName = "Fishstrap-QA";
+        public const string ProjectName = "SolarClient-QA";
+        public const string ProjectDisplayName = "Solar Client QA";
 #else
-        public const string ProjectName = "Fishstrap";
+        public const string ProjectName = "SolarClient";
+        public const string ProjectDisplayName = "Solar Client";
 #endif
-        public const string ProjectOwner = "returnrqt";
-        public const string ProjectRepository = "returnrqt/fishstrap";
-        public const string ProjectDownloadLink = "https://github.com/returnrqt/fishstrap/releases";
+        public const string ProjectOwner = "SmartProjector20";
+
+        // also where updates come from: the latest release here is what the launcher updates itself to
+        public const string ProjectRepository = "SmartProjector20/Solar-Client";
+        public const string ProjectDownloadLink = "https://github.com/SmartProjector20/Solar-Client/releases";
         public const string ProjectHelpLink = "https://github.com/bloxstraplabs/bloxstrap/wiki";
-        public const string ProjectSupportLink = "https://github.com/returnrqt/fishstrap/issues/new";
+        public const string ProjectSupportLink = "https://github.com/SmartProjector20/Solar-Client/issues/new";
+
+        // still Fishstrap's: remote config (alerts, the deeplink URL, the FastFlag kill switch) that Solar Client has no server of its own for yet
         public const string ProjectRemoteDataLink = "https://config.fishstrap.app/v1/Data.json";
 
         public const string RobloxPlayerAppName = "RobloxPlayerBeta.exe";
@@ -193,7 +202,7 @@ namespace Bloxstrap
 
             base.OnStartup(e);
 
-            Logger.WriteLine(LOG_IDENT, $"Starting {ProjectName} v{Version}");
+            Logger.WriteLine(LOG_IDENT, $"Starting {ProjectDisplayName} v{Version}");
 
             string userAgent = $"{ProjectName}/{Version}";
 
