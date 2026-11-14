@@ -1,4 +1,4 @@
-using Wpf.Ui.Common;
+using SymbolRegular = Wpf.Ui.Common.SymbolRegular;
 
 namespace Bloxstrap.UI.ViewModels.Overlay
 {
@@ -6,34 +6,24 @@ namespace Bloxstrap.UI.ViewModels.Overlay
     {
         Keystrokes,
         Ping,
-        ServerInfo,
-        Badges,
-        Friends
+        ServerInfo
     }
 
     /// <summary>
-    /// A feature of the overlay that can be switched on and off, shown as a card in the menu
+    /// A HUD mod: a widget that can be switched on and off and has settings of its own
     /// </summary>
     public class OverlayModule : NotifyPropertyChangedViewModel
     {
         private bool _isEnabled;
-        private bool _isVisible = true;
+        private bool _isExpanded;
 
         public OverlayModuleKind Kind { get; init; }
 
         public string Name { get; init; } = string.Empty;
 
+        public string Description { get; init; } = string.Empty;
+
         public SymbolRegular Icon { get; init; }
-
-        /// <summary>
-        /// Whether this puts a widget on the HUD
-        /// </summary>
-        public bool IsHudWidget { get; init; }
-
-        /// <summary>
-        /// Whether this is about the server being played on
-        /// </summary>
-        public bool IsServerRelated { get; init; }
 
         public bool IsEnabled
         {
@@ -42,12 +32,12 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         }
 
         /// <summary>
-        /// Whether the card passes the category filter
+        /// Whether its settings are showing
         /// </summary>
-        public bool IsVisible
+        public bool IsExpanded
         {
-            get => _isVisible;
-            set => SetProperty(ref _isVisible, value);
+            get => _isExpanded;
+            set => SetProperty(ref _isExpanded, value);
         }
     }
 }

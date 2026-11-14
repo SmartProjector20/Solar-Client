@@ -1,10 +1,11 @@
 using System.ComponentModel;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media.Animation;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 using Windows.Win32;
@@ -15,15 +16,17 @@ using Windows.Win32.UI.WindowsAndMessaging;
 using Bloxstrap.Integrations;
 using Bloxstrap.UI.ViewModels.Overlay;
 
+using Size = System.Windows.Size;
+
 namespace Bloxstrap.UI.Elements.Overlay
 {
     /// <summary>
     /// The Solar overlay: a topmost window that covers the Roblox window and follows it around.
     /// </summary>
     /// <remarks>
-    /// While playing it only shows the HUD widgets, is click-through and can never take focus.
-    /// Shift+Tab opens the menu, at which point it takes mouse and keyboard input. From the menu, the HUD layout
-    /// can be edited by dragging the widgets around.
+    /// While playing it only shows the HUD widgets and any pinned windows; it's click-through and can never take focus.
+    /// Shift+Tab opens the menu: a dock along the bottom, and the floating windows it opens, all of which take mouse and
+    /// keyboard input. From the HUD Mods window, the HUD layout can be edited by dragging the widgets around.
     ///
     /// Nothing here touches the Roblox process. The overlay is an ordinary window placed on top of it.
     /// </remarks>
@@ -36,6 +39,17 @@ namespace Bloxstrap.UI.Elements.Overlay
         private const int WM_HOTKEY = 0x0312;
         private const int HotkeyId = 1;
 
+        // how far the dock sits from the bottom of the screen, and the corner radii of the glass, in menu units
+        private const double DockMargin = 16;
+        private const double PanelCornerRadius = 16;
+        private const double DockCornerRadius = 22;
+
+        // room around a window for its shadow, which a clip mustn't cut off
+        private const double ShadowRoom = 64;
+
+        // the tint Windows lays over its blur; the overlay's own glass fill does the rest
+        private static readonly System.Windows.Media.Color AcrylicTint = System.Windows.Media.Color.FromArgb(0x30, 0x14, 0x14, 0x18);
+
         private readonly OverlayViewModel _viewModel;
 
         private readonly int _robloxProcessId;
@@ -46,10 +60,17 @@ namespace Bloxstrap.UI.Elements.Overlay
         private readonly DispatcherTimer _trackTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
         private readonly DispatcherTimer _inputTimer = new(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15) };
 
+        // the blur follows the glass around as it's dragged, so it's kept up to date every frame or so
+        private readonly DispatcherTimer _glassTimer = new(DispatcherPriority.Render) { Interval = TimeSpan.FromMilliseconds(16) };
+        private readonly Dictionary<FrameworkElement, GlassBackdrop> _backdrops = new();
+        private int _glassTicks;
+        private bool _isOcclusionPending;
+
         private Rectangle _bounds;
         private bool _isShown;
         private bool _isHotkeyRegistered;
         private bool _hotkeyFailureLogged;
+        private bool _isCountingClicks;
 
         // the widget being dragged, and where inside it the mouse grabbed it
         private FrameworkElement? _draggedWidget;
@@ -63,14 +84,29 @@ namespace Bloxstrap.UI.Elements.Overlay
             _viewModel = new OverlayViewModel(activityWatcher);
             _viewModel.CloseMenuRequested += CloseMenu;
             _viewModel.LayoutChanged += (_, _) => LayoutWidgets();
+            _viewModel.PanelOpened += (_, panel) => PlacePanel(panel);
             _viewModel.PropertyChanged += ViewModel_PropertyChanged;
+            _viewModel.BrowserPanel.PropertyChanged += BrowserPanel_PropertyChanged;
+            _viewModel.Dock.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName is nameof(OverlayDockViewModel.IsFree) or nameof(OverlayDockViewModel.Width) or nameof(OverlayDockViewModel.Height))
+                    PlaceDock();
+
+                RequestOcclusionUpdate();
+            };
+
+            foreach (OverlayPanelViewModel panel in _viewModel.Panels)
+                panel.PropertyChanged += (_, _) => RequestOcclusionUpdate();
 
             DataContext = _viewModel;
 
             InitializeComponent();
 
+            Resources["SolarGlassFill"] = _viewModel.GlassFill;
+
             _trackTimer.Tick += (_, _) => Track();
             _inputTimer.Tick += (_, _) => PollInput();
+            _glassTimer.Tick += (_, _) => UpdateGlass();
         }
 
         /// <summary>
@@ -177,6 +213,9 @@ namespace Bloxstrap.UI.Elements.Overlay
 
                 Hide();
             }
+
+            UpdateClickCounting();
+            UpdateGlassTimer();
         }
         #endregion
 
@@ -219,6 +258,12 @@ namespace Bloxstrap.UI.Elements.Overlay
 
                 handled = true;
             }
+            else if (msg == ClickCounter.WM_INPUT)
+            {
+                // not handled, so that Windows gets to clean up after it
+                if (ClickCounter.ReadButtonDown(lParam) is bool left)
+                    _viewModel.RegisterClick(left);
+            }
 
             return IntPtr.Zero;
         }
@@ -239,17 +284,30 @@ namespace Bloxstrap.UI.Elements.Overlay
 
         private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName != nameof(OverlayViewModel.Mode))
-                return;
+            switch (e.PropertyName)
+            {
+                case nameof(OverlayViewModel.Mode):
+                    OnModeChanged();
+                    break;
 
-            var glow = (Storyboard)FindResource("LogoGlowStoryboard");
+                case nameof(OverlayViewModel.GlassFill):
+                    Resources["SolarGlassFill"] = _viewModel.GlassFill;
+                    break;
 
-            if (_viewModel.IsMenuOpen)
-                glow.Begin(LogoImage, true);
-            else
-                glow.Stop(LogoImage);
+                case nameof(OverlayViewModel.IsAcrylic):
+                    UpdateGlassTimer();
+                    break;
 
+                case nameof(OverlayViewModel.NeedsClickCounting):
+                    UpdateClickCounting();
+                    break;
+            }
+        }
+
+        private void OnModeChanged()
+        {
             StopDragging();
+            RequestOcclusionUpdate();
 
             bool wasClickThrough = (PInvoke.GetWindowLong(_hWnd, WINDOW_LONG_PTR_INDEX.GWL_EXSTYLE) & WS_EX_TRANSPARENT) != 0;
 
@@ -258,6 +316,8 @@ namespace Bloxstrap.UI.Elements.Overlay
             // only when coming from the HUD, as the window already has focus when going between the menu and the editor
             if (wasClickThrough && _viewModel.IsInteractive)
                 Activate();
+
+            UpdateGlassTimer();
         }
 
         /// <summary>
@@ -278,28 +338,222 @@ namespace Bloxstrap.UI.Elements.Overlay
         }
 
         /// <summary>
-        /// Esc goes back one step at a time: editor -> menu, options -> cards, menu -> game
+        /// Esc leaves the layout editor, and otherwise goes back to the game
         /// </summary>
         private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
         {
-            if (e.Key != Key.Escape)
+            if (e.Key != Key.Escape || e.Handled)
                 return;
 
             if (_viewModel.IsEditing)
                 _viewModel.Mode = OverlayMode.Menu;
-            else if (_viewModel.ActiveModule is not null)
-                _viewModel.ActiveModule = null;
             else
                 CloseMenu(true);
 
             e.Handled = true;
         }
+        #endregion
 
-        private void Backdrop_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+        #region Floating windows and the dock
+        private void Panel_Pressed(object? sender, EventArgs e)
         {
-            // while editing, a click that misses a widget shouldn't throw the user out
-            if (_viewModel.IsMenuOpen)
-                CloseMenu(true);
+            if ((sender as OverlayPanel)?.Frame is OverlayPanelViewModel panel)
+                _viewModel.BringToFront(panel);
+        }
+
+        /// <summary>
+        /// A window opened for the first time is centred, each one a little further along so they don't stack exactly
+        /// </summary>
+        private void PlacePanel(OverlayPanelViewModel panel)
+        {
+            Size bounds = new(PanelCanvas.ActualWidth, PanelCanvas.ActualHeight);
+
+            // until the overlay is over the game, it's at a made-up size that windows mustn't be fitted to.
+            // They're placed once it's there, as its size changes then.
+            if (_bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0)
+                return;
+
+            if (!panel.IsPlaced)
+            {
+                double offset = (_viewModel.Panels.ToList().IndexOf(panel) - 2) * 28;
+
+                panel.X = Math.Round((bounds.Width - panel.Width) / 2 + offset);
+                panel.Y = Math.Round((bounds.Height - panel.Height - OverlayDockViewModel.DefaultHeight) / 2 + offset);
+            }
+
+            OverlayPanel.KeepWithin(panel, bounds);
+        }
+
+        /// <summary>
+        /// Unless it has been freed, the dock sits along the bottom of the screen, in the middle
+        /// </summary>
+        private void PlaceDock()
+        {
+            Size bounds = new(PanelCanvas.ActualWidth, PanelCanvas.ActualHeight);
+
+            if (_bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0)
+                return;
+
+            OverlayDockViewModel dock = _viewModel.Dock;
+
+            if (dock.IsFree)
+            {
+                OverlayPanel.KeepWithin(dock, bounds);
+                return;
+            }
+
+            dock.X = Math.Round(Math.Max((bounds.Width - dock.Width) / 2, 0));
+            dock.Y = Math.Round(Math.Max(bounds.Height - dock.Height - DockMargin, 0));
+        }
+
+        // the game was resized, or the menu was scaled
+        private void PanelCanvas_SizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            foreach (OverlayPanelViewModel panel in _viewModel.Panels)
+                PlacePanel(panel);
+
+            PlaceDock();
+            RequestOcclusionUpdate();
+        }
+
+        private void RequestOcclusionUpdate()
+        {
+            // a drag changes a window's position and size many times over, so this is done once per frame at most
+            if (_isOcclusionPending)
+                return;
+
+            _isOcclusionPending = true;
+
+            Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
+            {
+                _isOcclusionPending = false;
+                UpdateOcclusion();
+            }));
+        }
+
+        /// <summary>
+        /// Leaves out of each window the parts that windows in front of it cover.
+        /// </summary>
+        /// <remarks>
+        /// All the windows are drawn in the one overlay window, so unlike separate windows, one in front doesn't hide
+        /// the ones behind it: through its glass, they'd show. With them clipped away, what shows through is the game.
+        /// </remarks>
+        private void UpdateOcclusion()
+        {
+            var panels = PanelCanvas.Children.OfType<OverlayPanel>().Where(x => x.IsVisible && x.Frame is not null).ToList();
+
+            foreach (OverlayPanel panel in panels)
+            {
+                IOverlayFrame frame = panel.Frame!;
+                int zIndex = Panel.GetZIndex(panel);
+
+                // the window itself and the room around it for its shadow, in its own coordinates
+                var whole = new Rect(-ShadowRoom, -ShadowRoom, frame.Width + ShadowRoom * 2, frame.Height + ShadowRoom * 2);
+
+                Geometry? covered = null;
+
+                foreach (OverlayPanel other in panels)
+                {
+                    if (other == panel || Panel.GetZIndex(other) <= zIndex)
+                        continue;
+
+                    IOverlayFrame front = other.Frame!;
+                    var area = new Rect(front.X - frame.X, front.Y - frame.Y, front.Width, front.Height);
+
+                    if (!area.IntersectsWith(whole))
+                        continue;
+
+                    double radius = other == DockWindow ? DockCornerRadius : PanelCornerRadius;
+                    var shape = new RectangleGeometry(area, radius, radius);
+
+                    covered = covered is null ? shape : Geometry.Combine(covered, shape, GeometryCombineMode.Union, null);
+                }
+
+                if (covered is null)
+                {
+                    panel.Clip = null;
+                    continue;
+                }
+
+                Geometry clip = Geometry.Combine(new RectangleGeometry(whole), covered, GeometryCombineMode.Exclude, null);
+                clip.Freeze();
+
+                panel.Clip = clip;
+            }
+        }
+
+        private void BrowserPanel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            // nothing is started until someone wants to look at it
+            if (e.PropertyName == nameof(OverlayPanelViewModel.IsShown) && _viewModel.BrowserPanel.IsShown)
+                Browser.EnsureStarted();
+        }
+        #endregion
+
+        #region Acrylic
+        private void UpdateGlassTimer()
+        {
+            bool wanted = _isShown && _viewModel.IsAcrylic && _viewModel.IsMenuOpen;
+
+            if (wanted)
+            {
+                UpdateGlass();
+                _glassTimer.Start();
+                return;
+            }
+
+            _glassTimer.Stop();
+
+            foreach (GlassBackdrop backdrop in _backdrops.Values)
+                backdrop.Hide();
+        }
+
+        /// <summary>
+        /// Puts a blur under every glass surface on screen, and takes it away from those that aren't
+        /// </summary>
+        private void UpdateGlass()
+        {
+            var surfaces = new List<(FrameworkElement Element, double CornerRadius)> { (DockWindow, DockCornerRadius) };
+
+            foreach (OverlayPanel panel in PanelCanvas.Children.OfType<OverlayPanel>().Where(x => x != DockWindow))
+                surfaces.Add((panel, PanelCornerRadius));
+
+            DpiScale dpi = VisualTreeHelper.GetDpi(this);
+            _glassTicks++;
+
+            foreach ((FrameworkElement element, double cornerRadius) in surfaces)
+            {
+                _backdrops.TryGetValue(element, out GlassBackdrop? backdrop);
+
+                if (!element.IsVisible || element.ActualWidth <= 0 || element.ActualHeight <= 0)
+                {
+                    backdrop?.Hide();
+                    continue;
+                }
+
+                // on screen, in pixels, which takes in the menu's scale as well as the display's
+                System.Windows.Point topLeft = element.PointToScreen(new System.Windows.Point(0, 0));
+                System.Windows.Point bottomRight = element.PointToScreen(new System.Windows.Point(element.ActualWidth, element.ActualHeight));
+
+                var bounds = new Int32Rect(
+                    (int)Math.Round(topLeft.X),
+                    (int)Math.Round(topLeft.Y),
+                    (int)Math.Round(bottomRight.X - topLeft.X),
+                    (int)Math.Round(bottomRight.Y - topLeft.Y));
+
+                double radius = cornerRadius * _viewModel.UiScale * dpi.DpiScaleX;
+
+                if (backdrop is null)
+                {
+                    backdrop = new GlassBackdrop(AcrylicTint);
+                    _backdrops[element] = backdrop;
+                }
+
+                // nothing to do unless it has moved; it's put back under the overlay every half a second regardless,
+                // in case something has come between the two since
+                if (!backdrop.IsVisible || !backdrop.Bounds.Equals(bounds) || _glassTicks % 30 == 0)
+                    backdrop.Place(bounds, radius, dpi.DpiScaleX, _hWnd);
+            }
         }
         #endregion
 
@@ -310,11 +564,32 @@ namespace Bloxstrap.UI.Elements.Overlay
             _viewModel.KeyA = IsDown(VIRTUAL_KEY.VK_A);
             _viewModel.KeyS = IsDown(VIRTUAL_KEY.VK_S);
             _viewModel.KeyD = IsDown(VIRTUAL_KEY.VK_D);
+            _viewModel.KeySpace = IsDown(VIRTUAL_KEY.VK_SPACE);
             _viewModel.MouseLeft = IsDown(VIRTUAL_KEY.VK_LBUTTON);
             _viewModel.MouseRight = IsDown(VIRTUAL_KEY.VK_RBUTTON);
+
+            if (_isCountingClicks)
+                _viewModel.UpdateCps();
         }
 
         private static bool IsDown(VIRTUAL_KEY key) => (PInvoke.GetAsyncKeyState((int)key) & 0x8000) != 0;
+
+        /// <summary>
+        /// Clicks are counted from the mouse's raw input, which arrives even while the game has focus. Polling the
+        /// buttons, as is done for showing them held, would miss quick clicks.
+        /// </summary>
+        private void UpdateClickCounting()
+        {
+            bool wanted = _isShown && _viewModel.NeedsClickCounting;
+
+            if (wanted == _isCountingClicks)
+                return;
+
+            _isCountingClicks = wanted && ClickCounter.Register(_hWnd);
+
+            if (!wanted)
+                ClickCounter.Unregister();
+        }
 
         private SolarHudWidget GetWidgetSettings(FrameworkElement widget)
         {
@@ -331,6 +606,10 @@ namespace Bloxstrap.UI.Elements.Overlay
         /// </summary>
         private void LayoutWidgets()
         {
+            // called while the view model is being made, before there are any widgets
+            if (HudCanvas is null)
+                return;
+
             PlaceWidget(KeystrokesWidget);
             PlaceWidget(PingWidget);
             PlaceWidget(ServerInfoWidget);
@@ -427,12 +706,109 @@ namespace Bloxstrap.UI.Elements.Overlay
         {
             _trackTimer.Stop();
             _inputTimer.Stop();
+            _glassTimer.Stop();
 
             SetHotkeyRegistered(false);
 
+            if (_isCountingClicks)
+                ClickCounter.Unregister();
+
+            foreach (GlassBackdrop backdrop in _backdrops.Values)
+                backdrop.Dispose();
+
+            Browser.Dispose();
             _viewModel.Dispose();
 
             base.OnClosed(e);
+        }
+
+        /// <summary>
+        /// Raw input from the mouse, which is how clicks are counted
+        /// </summary>
+        private static class ClickCounter
+        {
+            public const int WM_INPUT = 0x00FF;
+
+            private const ushort HID_USAGE_PAGE_GENERIC = 0x01;
+            private const ushort HID_USAGE_GENERIC_MOUSE = 0x02;
+
+            private const uint RIDEV_REMOVE = 0x00000001;
+            private const uint RIDEV_INPUTSINK = 0x00000100;
+            private const uint RID_INPUT = 0x10000003;
+            private const uint RIM_TYPEMOUSE = 0;
+
+            private const ushort RI_MOUSE_LEFT_BUTTON_DOWN = 0x0001;
+            private const ushort RI_MOUSE_RIGHT_BUTTON_DOWN = 0x0004;
+
+            // RAWINPUTHEADER is two DWORDs and two handles, and a RAWMOUSE is under 32 bytes
+            private static readonly int HeaderSize = 8 + 2 * IntPtr.Size;
+            private static readonly IntPtr Buffer = Marshal.AllocHGlobal(64);
+
+            [StructLayout(LayoutKind.Sequential)]
+            private struct RAWINPUTDEVICE
+            {
+                public ushort UsagePage;
+                public ushort Usage;
+                public uint Flags;
+                public IntPtr Target;
+            }
+
+            [DllImport("user32.dll", SetLastError = true)]
+            private static extern bool RegisterRawInputDevices(RAWINPUTDEVICE[] devices, uint count, uint size);
+
+            [DllImport("user32.dll")]
+            private static extern uint GetRawInputData(IntPtr rawInput, uint command, IntPtr data, ref uint size, uint headerSize);
+
+            /// <summary>
+            /// Has the mouse's input sent to a window, including while another window has focus
+            /// </summary>
+            public static bool Register(IntPtr hWnd) => Change(RIDEV_INPUTSINK, hWnd);
+
+            public static void Unregister() => Change(RIDEV_REMOVE, IntPtr.Zero);
+
+            private static bool Change(uint flags, IntPtr target)
+            {
+                var device = new RAWINPUTDEVICE
+                {
+                    UsagePage = HID_USAGE_PAGE_GENERIC,
+                    Usage = HID_USAGE_GENERIC_MOUSE,
+                    Flags = flags,
+                    Target = target
+                };
+
+                bool success = RegisterRawInputDevices(new[] { device }, 1, (uint)Marshal.SizeOf<RAWINPUTDEVICE>());
+
+                if (!success)
+                    App.Logger.WriteLine("OverlayWindow::ClickCounter", $"Failed to change raw mouse input (flags={flags}, error={Marshal.GetLastWin32Error()})");
+
+                return success;
+            }
+
+            /// <summary>
+            /// Reads a WM_INPUT message for a mouse button going down
+            /// </summary>
+            /// <returns>True for the left button, false for the right, and null for anything else</returns>
+            public static bool? ReadButtonDown(IntPtr rawInput)
+            {
+                uint size = 64;
+
+                if (GetRawInputData(rawInput, RID_INPUT, Buffer, ref size, (uint)HeaderSize) == uint.MaxValue)
+                    return null;
+
+                if ((uint)Marshal.ReadInt32(Buffer) != RIM_TYPEMOUSE)
+                    return null;
+
+                // RAWMOUSE starts with a USHORT of flags, and the button flags are the low word of the ULONG after it
+                ushort buttonFlags = (ushort)Marshal.ReadInt16(Buffer, HeaderSize + 4);
+
+                if ((buttonFlags & RI_MOUSE_LEFT_BUTTON_DOWN) != 0)
+                    return true;
+
+                if ((buttonFlags & RI_MOUSE_RIGHT_BUTTON_DOWN) != 0)
+                    return false;
+
+                return null;
+            }
         }
     }
 }

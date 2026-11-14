@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Net.NetworkInformation;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 using CommunityToolkit.Mvvm.Input;
@@ -14,12 +15,12 @@ namespace Bloxstrap.UI.ViewModels.Overlay
     public enum OverlayMode
     {
         /// <summary>
-        /// Playing: only the HUD widgets are shown, and input falls through to the game
+        /// Playing: only the HUD widgets (and any pinned windows) are shown, and input falls through to the game
         /// </summary>
         Hud,
 
         /// <summary>
-        /// The menu is open on top of the game
+        /// The menu is open on top of the game: the dock and the floating windows
         /// </summary>
         Menu,
 
@@ -27,25 +28,6 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         /// The HUD widgets are being dragged around
         /// </summary>
         Editing
-    }
-
-    public enum OverlayCategory
-    {
-        All,
-        Hud,
-        Server,
-        Settings
-    }
-
-    /// <summary>
-    /// The parts of the menu that the dock at the bottom of the screen jumps to
-    /// </summary>
-    public enum OverlayDockItem
-    {
-        Mods,
-        Friends,
-        Server,
-        Settings
     }
 
     public enum PingQuality
@@ -64,35 +46,41 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         private const long GoodPing = 80;
         private const long FairPing = 150;
 
-        private const string NeedsActivityTracking = "This needs activity tracking, which is turned off in the launcher settings.";
+        private static readonly TimeSpan CpsWindow = TimeSpan.FromSeconds(1);
 
         private readonly ActivityWatcher? _activityWatcher;
         private readonly RoValraService? _serverService;
 
         private readonly DispatcherTimer _serverTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+        private readonly DispatcherTimer _saveTimer = new() { Interval = TimeSpan.FromMilliseconds(400) };
         private bool _isPinging;
 
         private SolarOverlayProfile _profile = null!;
         private bool _isLoadingProfile;
 
         private OverlayMode _mode = OverlayMode.Hud;
-        private OverlayCategory _selectedCategory = OverlayCategory.All;
-        private OverlayModule? _activeModule;
+        private int _topZIndex;
 
         private bool _keyW;
         private bool _keyA;
         private bool _keyS;
         private bool _keyD;
+        private bool _keySpace;
         private bool _mouseLeft;
         private bool _mouseRight;
+
+        private readonly Queue<DateTime> _leftClicks = new();
+        private readonly Queue<DateTime> _rightClicks = new();
+        private int _leftCps;
+        private int _rightCps;
 
         private bool _isInServer;
         private long? _ping;
         private string _regionText = string.Empty;
         private string? _regionFlagUrl;
-        private string _serverAddress = string.Empty;
+        private string _serverAddress = NoData;
         private string _uptimeText = NoData;
-        private string _jobId = string.Empty;
+        private string _jobId = NoData;
 
         private static SolarOverlaySettings Config => App.OverlaySettings.Prop;
 
@@ -100,7 +88,28 @@ namespace Bloxstrap.UI.ViewModels.Overlay
 
         public OverlayBadgesViewModel Badges { get; }
 
-        public IReadOnlyList<OverlayModule> Modules { get; }
+        public OverlayDockViewModel Dock { get; }
+
+        public OverlayPanelViewModel HudModsPanel { get; }
+
+        public OverlayPanelViewModel AchievementsPanel { get; }
+
+        public OverlayPanelViewModel FriendsPanel { get; }
+
+        public OverlayPanelViewModel BrowserPanel { get; }
+
+        public OverlayPanelViewModel ServerPanel { get; }
+
+        public OverlayPanelViewModel SettingsPanel { get; }
+
+        public IReadOnlyList<OverlayPanelViewModel> Panels { get; }
+
+        public IReadOnlyList<OverlayModule> Mods { get; }
+
+        /// <summary>
+        /// The colours a held key can light up in, one of which is selected
+        /// </summary>
+        public IReadOnlyList<KeystrokeHighlightOption> HighlightOptions { get; }
 
         /// <summary>
         /// Whether the server's region may be looked up
@@ -117,13 +126,16 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         /// </summary>
         public event EventHandler? LayoutChanged;
 
+        /// <summary>
+        /// Raised when a floating window opens, so that it can be given a place if it doesn't have one yet
+        /// </summary>
+        public event EventHandler<OverlayPanelViewModel>? PanelOpened;
+
         public ICommand CloseMenuCommand { get; }
 
-        public ICommand SelectCategoryCommand { get; }
+        public ICommand ToggleDockItemCommand { get; }
 
-        public ICommand OpenOptionsCommand { get; }
-
-        public ICommand CloseOptionsCommand { get; }
+        public ICommand ToggleModSettingsCommand { get; }
 
         public ICommand EditLayoutCommand { get; }
 
@@ -131,11 +143,9 @@ namespace Bloxstrap.UI.ViewModels.Overlay
 
         public ICommand ResetLayoutCommand { get; }
 
+        public ICommand ResetDockCommand { get; }
+
         public ICommand OpenFastFlagsCommand { get; }
-
-        public ICommand OpenDockItemCommand { get; }
-
-        public ICommand OpenBrowserCommand { get; }
 
         public OverlayViewModel(ActivityWatcher? activityWatcher)
         {
@@ -143,36 +153,58 @@ namespace Bloxstrap.UI.ViewModels.Overlay
 
             Badges = new(activityWatcher);
 
-            Modules = new List<OverlayModule>
-            {
-                new() { Kind = OverlayModuleKind.Keystrokes, Name = "Keystrokes", Icon = SymbolRegular.Keyboard24, IsHudWidget = true },
-                new() { Kind = OverlayModuleKind.Ping, Name = "Ping", Icon = SymbolRegular.Wifi124, IsHudWidget = true, IsServerRelated = true },
-                new() { Kind = OverlayModuleKind.ServerInfo, Name = "Server Region", Icon = SymbolRegular.Globe24, IsHudWidget = true, IsServerRelated = true },
-                new() { Kind = OverlayModuleKind.Badges, Name = "Badges", Icon = SymbolRegular.Trophy24, IsServerRelated = true },
-                new() { Kind = OverlayModuleKind.Friends, Name = "Friends", Icon = SymbolRegular.People24 }
-            };
-
-            foreach (OverlayModule module in Modules)
-                module.PropertyChanged += Module_PropertyChanged;
-
             // a config file emptied by hand shouldn't take the overlay down with it
             if (Config.Profiles.Count == 0)
                 Config.Profiles = new SolarOverlaySettings().Profiles;
+
+            bool isFirstRun = Config.Panels.Count == 0;
+
+            Dock = new(Config.Dock, RequestSave);
+
+            HudModsPanel = new("hudmods", "HUD Mods", SymbolRegular.Apps24, 500, 520, Config, RequestSave) { MinWidth = 360, MinHeight = 300 };
+            AchievementsPanel = new("achievements", "Achievements", SymbolRegular.Trophy24, 460, 520, Config, RequestSave) { MinWidth = 340, MinHeight = 260 };
+            FriendsPanel = new("friends", "Friends", SymbolRegular.People24, 420, 520, Config, RequestSave) { MinWidth = 320, MinHeight = 260 };
+            BrowserPanel = new("browser", "Browser", SymbolRegular.GlobeSearch24, 980, 640, Config, RequestSave) { MinWidth = 480, MinHeight = 320 };
+            ServerPanel = new("server", "Server", SymbolRegular.GlobeLocation24, 400, 400, Config, RequestSave) { MinWidth = 320, MinHeight = 300 };
+            SettingsPanel = new("settings", "Overlay Settings", SymbolRegular.Settings24, 420, 560, Config, RequestSave) { MinWidth = 340, MinHeight = 300 };
+
+            Panels = new[] { HudModsPanel, AchievementsPanel, FriendsPanel, BrowserPanel, ServerPanel, SettingsPanel };
+
+            foreach (OverlayPanelViewModel panel in Panels)
+            {
+                panel.ZIndex = ++_topZIndex;
+                panel.PropertyChanged += Panel_PropertyChanged;
+                panel.Opened += Panel_Opened;
+            }
+
+            // something to look at the first time the menu is opened
+            if (isFirstRun)
+                HudModsPanel.IsOpen = true;
+
+            Mods = new List<OverlayModule>
+            {
+                new() { Kind = OverlayModuleKind.Keystrokes, Name = "Keystrokes", Description = "WASD, space and mouse buttons as you press them", Icon = SymbolRegular.Keyboard24 },
+                new() { Kind = OverlayModuleKind.Ping, Name = "Ping", Description = "Round trip to the server you're on", Icon = SymbolRegular.Wifi124 },
+                new() { Kind = OverlayModuleKind.ServerInfo, Name = "Server Info", Description = "Where the server is, and for how long it's been up", Icon = SymbolRegular.Globe24 }
+            };
+
+            foreach (OverlayModule mod in Mods)
+                mod.PropertyChanged += Mod_PropertyChanged;
+
+            HighlightOptions = KeystrokeHighlight.All.Select(x => new KeystrokeHighlightOption(x, id => HighlightId = id)).ToList();
 
             LoadProfile();
 
             Friends.JoinStarted += (_, _) => CloseMenuRequested?.Invoke(false);
 
             CloseMenuCommand = new RelayCommand(() => CloseMenuRequested?.Invoke(true));
-            SelectCategoryCommand = new RelayCommand<OverlayCategory>(category => SelectedCategory = category);
-            OpenOptionsCommand = new RelayCommand<OverlayModule>(module => ActiveModule = module);
-            CloseOptionsCommand = new RelayCommand(() => ActiveModule = null);
+            ToggleDockItemCommand = new RelayCommand<OverlayPanelViewModel>(ToggleDockItem);
+            ToggleModSettingsCommand = new RelayCommand<OverlayModule>(ToggleModSettings);
             EditLayoutCommand = new RelayCommand(() => Mode = OverlayMode.Editing);
             DoneEditingCommand = new RelayCommand(() => Mode = OverlayMode.Menu);
             ResetLayoutCommand = new RelayCommand(ResetLayout);
+            ResetDockCommand = new RelayCommand(ResetDock);
             OpenFastFlagsCommand = new RelayCommand(OpenFastFlags);
-            OpenDockItemCommand = new RelayCommand<OverlayDockItem>(OpenDockItem);
-            OpenBrowserCommand = new RelayCommand(OpenBrowser);
 
             RegionEnabled = activityWatcher is not null && App.Settings.Prop.EnableSolarServerRegion;
 
@@ -183,6 +215,7 @@ namespace Bloxstrap.UI.ViewModels.Overlay
             }
 
             UpdateServer();
+            UpdatePanels();
 
             _serverTimer.Tick += async (_, _) =>
             {
@@ -191,9 +224,11 @@ namespace Bloxstrap.UI.ViewModels.Overlay
             };
 
             _serverTimer.Start();
+
+            _saveTimer.Tick += (_, _) => Save();
         }
 
-        #region Mode and navigation
+        #region Mode
         public OverlayMode Mode
         {
             get => _mode;
@@ -208,7 +243,13 @@ namespace Bloxstrap.UI.ViewModels.Overlay
                 OnPropertyChanged(nameof(ShowPing));
                 OnPropertyChanged(nameof(ShowServerInfo));
 
-                RefreshActiveModule();
+                UpdatePanels();
+
+                if (IsMenuOpen)
+                {
+                    foreach (OverlayPanelViewModel panel in Panels.Where(x => x.IsOpen))
+                        RefreshPanel(panel);
+                }
             }
         }
 
@@ -220,138 +261,193 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         /// Whether the overlay is taking input, as opposed to letting it through to the game
         /// </summary>
         public bool IsInteractive => Mode != OverlayMode.Hud;
+        #endregion
 
-        public OverlayCategory SelectedCategory
-        {
-            get => _selectedCategory;
-            set
-            {
-                if (!SetProperty(ref _selectedCategory, value))
-                    return;
-
-                foreach (OverlayModule module in Modules)
-                {
-                    module.IsVisible = value switch
-                    {
-                        OverlayCategory.Hud => module.IsHudWidget,
-                        OverlayCategory.Server => module.IsServerRelated,
-                        _ => true
-                    };
-                }
-
-                // picking a category always leads back to its cards
-                _activeModule = null;
-                OnActiveModuleChanged();
-            }
-        }
-
+        #region Floating windows
         /// <summary>
-        /// The module whose options are open, if any
+        /// The window in front of all the others
         /// </summary>
-        public OverlayModule? ActiveModule
+        public OverlayPanelViewModel? FrontPanel => Panels.Where(x => x.IsShown).OrderByDescending(x => x.ZIndex).FirstOrDefault();
+
+        public void BringToFront(OverlayPanelViewModel panel)
         {
-            get => _activeModule;
-            set
-            {
-                if (_activeModule == value)
-                    return;
-
-                _activeModule = value;
-                OnActiveModuleChanged();
-            }
-        }
-
-        public bool ShowModules => SelectedCategory != OverlayCategory.Settings && ActiveModule is null;
-
-        public bool ShowSettings => SelectedCategory == OverlayCategory.Settings;
-
-        public bool ShowOptions => ActiveModule is not null;
-
-        /// <summary>
-        /// Explains why the module whose options are open has nothing to show, if that is the case
-        /// </summary>
-        public string ActiveModuleNote
-        {
-            get
-            {
-                if (ActiveModule is null || !ActiveModule.IsServerRelated)
-                    return string.Empty;
-
-                if (_activityWatcher is null)
-                    return NeedsActivityTracking;
-
-                if (ActiveModule.Kind == OverlayModuleKind.ServerInfo && !RegionEnabled)
-                    return "Looking up the server's region is turned off in the launcher settings, so only the details below can be shown.";
-
-                return string.Empty;
-            }
-        }
-
-        /// <summary>
-        /// Which of the dock's items the menu is currently showing
-        /// </summary>
-        public OverlayDockItem ActiveDockItem
-        {
-            get
-            {
-                if (SelectedCategory == OverlayCategory.Settings)
-                    return OverlayDockItem.Settings;
-
-                return ActiveModule?.Kind switch
-                {
-                    OverlayModuleKind.Friends => OverlayDockItem.Friends,
-                    OverlayModuleKind.ServerInfo => OverlayDockItem.Server,
-                    _ => OverlayDockItem.Mods
-                };
-            }
-        }
-
-        private void OpenDockItem(OverlayDockItem item)
-        {
-            if (item == OverlayDockItem.Settings)
-            {
-                SelectedCategory = OverlayCategory.Settings;
+            if (panel.ZIndex == _topZIndex)
                 return;
-            }
 
-            // modules live under the cards, so that going back from one ends up there
-            SelectedCategory = OverlayCategory.All;
-
-            ActiveModule = item switch
-            {
-                OverlayDockItem.Friends => Modules.First(x => x.Kind == OverlayModuleKind.Friends),
-                OverlayDockItem.Server => Modules.First(x => x.Kind == OverlayModuleKind.ServerInfo),
-                _ => null
-            };
+            panel.ZIndex = ++_topZIndex;
+            OnPropertyChanged(nameof(FrontPanel));
         }
 
-        private void OnActiveModuleChanged()
+        /// <summary>
+        /// Like the buttons on a taskbar: opens a closed window, brings an open one to the front, and closes it if it already is
+        /// </summary>
+        private void ToggleDockItem(OverlayPanelViewModel? panel)
         {
-            OnPropertyChanged(nameof(ActiveModule));
-            OnPropertyChanged(nameof(ActiveDockItem));
-            OnPropertyChanged(nameof(ActiveModuleNote));
-            OnPropertyChanged(nameof(ShowModules));
-            OnPropertyChanged(nameof(ShowSettings));
-            OnPropertyChanged(nameof(ShowOptions));
+            if (panel is null)
+                return;
 
-            RefreshActiveModule();
+            if (!panel.IsOpen)
+                panel.IsOpen = true;
+            else if (panel != FrontPanel)
+                BringToFront(panel);
+            else
+                panel.IsOpen = false;
+        }
+
+        private void Panel_Opened(object? sender, EventArgs e)
+        {
+            var panel = (OverlayPanelViewModel)sender!;
+
+            BringToFront(panel);
+            PanelOpened?.Invoke(this, panel);
+
+            if (IsMenuOpen)
+                RefreshPanel(panel);
+        }
+
+        private void Panel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName is nameof(OverlayPanelViewModel.IsOpen) or nameof(OverlayPanelViewModel.IsPinned))
+                UpdatePanel((OverlayPanelViewModel)sender!);
+        }
+
+        private void UpdatePanels()
+        {
+            foreach (OverlayPanelViewModel panel in Panels)
+                UpdatePanel(panel);
+        }
+
+        private void UpdatePanel(OverlayPanelViewModel panel)
+        {
+            panel.IsShown = Mode switch
+            {
+                OverlayMode.Menu => panel.IsOpen,
+
+                // a pinned window stays up while playing, but the editor needs the screen to itself
+                OverlayMode.Hud => panel.IsOpen && panel.IsPinned,
+                _ => false
+            };
+
+            panel.IsGhost = Mode == OverlayMode.Hud;
+
+            OnPropertyChanged(nameof(FrontPanel));
         }
 
         /// <summary>
         /// The lists are only fetched once someone is looking at them
         /// </summary>
-        private void RefreshActiveModule()
+        private void RefreshPanel(OverlayPanelViewModel panel)
         {
-            if (!IsMenuOpen || ActiveModule is null || !ActiveModule.IsEnabled)
-                return;
-
             // each of these reports its own failures
-            _ = ActiveModule.Kind switch
+            if (panel == AchievementsPanel)
+                _ = Badges.Refresh();
+            else if (panel == FriendsPanel)
+                _ = Friends.Refresh();
+        }
+
+        private void ResetDock()
+        {
+            Dock.Reset();
+            OnPropertyChanged(nameof(IsDockFree));
+            OnPropertyChanged(nameof(Dock));
+        }
+        #endregion
+
+        #region Overlay settings
+        public double UiScale
+        {
+            get => Config.UiScale;
+            set
             {
-                OverlayModuleKind.Badges => Badges.Refresh(),
-                OverlayModuleKind.Friends => Friends.Refresh(),
-                _ => Task.CompletedTask
-            };
+                // in steps of 5%, which is plenty and keeps text from landing between pixels
+                double scale = Math.Round(Math.Clamp(value, SolarOverlaySettings.MinUiScale, SolarOverlaySettings.MaxUiScale) * 20) / 20;
+
+                if (scale == Config.UiScale)
+                    return;
+
+                Config.UiScale = scale;
+                OnPropertyChanged(nameof(UiScale));
+                OnPropertyChanged(nameof(UiScaleText));
+                RequestSave();
+            }
+        }
+
+        public string UiScaleText => $"{UiScale * 100:F0}%";
+
+        public bool IsAcrylic
+        {
+            get => Config.GlassMode == SolarGlassMode.Acrylic;
+            set
+            {
+                SolarGlassMode mode = value ? SolarGlassMode.Acrylic : SolarGlassMode.Static;
+
+                if (mode == Config.GlassMode)
+                    return;
+
+                Config.GlassMode = mode;
+                OnPropertyChanged(nameof(IsAcrylic));
+                OnPropertyChanged(nameof(IsStaticGlass));
+                OnPropertyChanged(nameof(GlassFill));
+                RequestSave();
+            }
+        }
+
+        // the two halves of the glass mode switch
+
+        public bool IsStaticGlass
+        {
+            get => !IsAcrylic;
+            set
+            {
+                if (value)
+                    IsAcrylic = false;
+            }
+        }
+
+        public double GlassOpacity
+        {
+            get => Config.GlassOpacity;
+            set
+            {
+                double opacity = Math.Round(Math.Clamp(value, SolarOverlaySettings.MinGlassOpacity, SolarOverlaySettings.MaxGlassOpacity), 2);
+
+                if (opacity == Config.GlassOpacity)
+                    return;
+
+                Config.GlassOpacity = opacity;
+                OnPropertyChanged(nameof(GlassOpacity));
+                OnPropertyChanged(nameof(GlassOpacityText));
+                OnPropertyChanged(nameof(GlassFill));
+                RequestSave();
+            }
+        }
+
+        public string GlassOpacityText => $"{GlassOpacity * 100:F0}%";
+
+        /// <summary>
+        /// The tint the glass is filled with. Over acrylic it's lighter, as the blur already hides the game.
+        /// </summary>
+        public Brush GlassFill
+        {
+            get
+            {
+                double alpha = IsAcrylic ? GlassOpacity * 0.6 : GlassOpacity;
+
+                var brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(alpha * 255), 0x14, 0x14, 0x18));
+                brush.Freeze();
+
+                return brush;
+            }
+        }
+
+        public bool IsDockFree
+        {
+            get => Dock.IsFree;
+            set
+            {
+                Dock.IsFree = value;
+                OnPropertyChanged(nameof(IsDockFree));
+            }
         }
         #endregion
 
@@ -363,7 +459,7 @@ namespace Bloxstrap.UI.ViewModels.Overlay
             get => Config.ActiveProfile;
             set
             {
-                // a list box pushes null while its items are being swapped out
+                // a list pushes null while its items are being swapped out
                 if (value is null || value == Config.ActiveProfile)
                     return;
 
@@ -375,9 +471,18 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         }
 
         /// <summary>
-        /// The profile in use, which holds where each HUD widget goes
+        /// The profile in use, which holds where each HUD widget goes and how it looks
         /// </summary>
         public SolarOverlayProfile Profile => _profile;
+
+        private static readonly string[] ProfileProperties =
+        {
+            nameof(SelectedProfile), nameof(ShowKeystrokes), nameof(ShowPing), nameof(ShowServerInfo),
+            nameof(CompactMode), nameof(ShowCps), nameof(ShowSpaceAndMouse), nameof(ShowMouseCps), nameof(ShowCompactCps),
+            nameof(KeyBackgroundOpacity), nameof(KeyBackgroundOpacityText), nameof(KeyBackground),
+            nameof(HighlightId), nameof(HighlightFill), nameof(HighlightText),
+            nameof(DynamicPingColor), nameof(PingQuality), nameof(ShowCountryFlag), nameof(ShowUptimeAndJobId), nameof(NeedsClickCounting)
+        };
 
         private void LoadProfile()
         {
@@ -386,69 +491,60 @@ namespace Bloxstrap.UI.ViewModels.Overlay
 
             _isLoadingProfile = true;
 
-            foreach (OverlayModule module in Modules)
-            {
-                module.IsEnabled = module.Kind switch
-                {
-                    OverlayModuleKind.Keystrokes => _profile.Keystrokes.Enabled,
-                    OverlayModuleKind.Ping => _profile.Ping.Enabled,
-                    OverlayModuleKind.ServerInfo => _profile.ServerInfo.Enabled,
-                    OverlayModuleKind.Badges => _profile.BadgesEnabled,
-                    _ => _profile.FriendsEnabled
-                };
-            }
+            foreach (OverlayModule mod in Mods)
+                mod.IsEnabled = GetWidget(mod.Kind).Enabled;
 
             _isLoadingProfile = false;
 
-            OnPropertyChanged(nameof(SelectedProfile));
-            OnPropertyChanged(nameof(ShowKeystrokes));
-            OnPropertyChanged(nameof(ShowPing));
-            OnPropertyChanged(nameof(ShowServerInfo));
-            OnPropertyChanged(nameof(ShowMouseButtons));
-            OnPropertyChanged(nameof(ColorPingByLatency));
-            OnPropertyChanged(nameof(PingQuality));
-            OnPropertyChanged(nameof(ShowServerUptime));
-            OnPropertyChanged(nameof(ShowJobId));
-            OnPropertyChanged(nameof(ShowServerAddress));
+            foreach (string property in ProfileProperties)
+                OnPropertyChanged(property);
+
+            UpdateHighlightOptions();
 
             LayoutChanged?.Invoke(this, EventArgs.Empty);
         }
 
-        private void Module_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+        private SolarHudWidget GetWidget(OverlayModuleKind kind) => kind switch
         {
-            if (_isLoadingProfile || e.PropertyName != nameof(OverlayModule.IsEnabled) || sender is not OverlayModule module)
+            OverlayModuleKind.Keystrokes => _profile.Keystrokes,
+            OverlayModuleKind.Ping => _profile.Ping,
+            _ => _profile.ServerInfo
+        };
+
+        private void Mod_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+        {
+            if (_isLoadingProfile || e.PropertyName != nameof(OverlayModule.IsEnabled) || sender is not OverlayModule mod)
                 return;
 
-            switch (module.Kind)
+            GetWidget(mod.Kind).Enabled = mod.IsEnabled;
+
+            OnPropertyChanged(mod.Kind switch
             {
-                case OverlayModuleKind.Keystrokes:
-                    _profile.Keystrokes.Enabled = module.IsEnabled;
-                    OnPropertyChanged(nameof(ShowKeystrokes));
-                    break;
+                OverlayModuleKind.Keystrokes => nameof(ShowKeystrokes),
+                OverlayModuleKind.Ping => nameof(ShowPing),
+                _ => nameof(ShowServerInfo)
+            });
 
-                case OverlayModuleKind.Ping:
-                    _profile.Ping.Enabled = module.IsEnabled;
-                    OnPropertyChanged(nameof(ShowPing));
-                    break;
-
-                case OverlayModuleKind.ServerInfo:
-                    _profile.ServerInfo.Enabled = module.IsEnabled;
-                    OnPropertyChanged(nameof(ShowServerInfo));
-                    break;
-
-                case OverlayModuleKind.Badges:
-                    _profile.BadgesEnabled = module.IsEnabled;
-                    break;
-
-                case OverlayModuleKind.Friends:
-                    _profile.FriendsEnabled = module.IsEnabled;
-                    break;
-            }
+            if (mod.Kind == OverlayModuleKind.Keystrokes)
+                OnPropertyChanged(nameof(NeedsClickCounting));
 
             Save();
+        }
 
-            if (module == ActiveModule)
-                RefreshActiveModule();
+        /// <summary>
+        /// Shows a mod's settings, and hides those of any other
+        /// </summary>
+        private void ToggleModSettings(OverlayModule? mod)
+        {
+            if (mod is null)
+                return;
+
+            bool expand = !mod.IsExpanded;
+
+            foreach (OverlayModule other in Mods)
+                other.IsExpanded = false;
+
+            mod.IsExpanded = expand;
         }
 
         /// <summary>
@@ -476,9 +572,22 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         }
 
         /// <summary>
-        /// Writes the overlay's configuration, including where the HUD widgets are, to disk
+        /// Writes the overlay's configuration to disk a moment from now, so that a slider being dragged doesn't write on every step
         /// </summary>
-        public void Save() => App.OverlaySettings.Save();
+        public void RequestSave()
+        {
+            _saveTimer.Stop();
+            _saveTimer.Start();
+        }
+
+        /// <summary>
+        /// Writes the overlay's configuration, including where everything is, to disk
+        /// </summary>
+        public void Save()
+        {
+            _saveTimer.Stop();
+            App.OverlaySettings.Save();
+        }
         #endregion
 
         #region HUD widgets
@@ -490,59 +599,133 @@ namespace Bloxstrap.UI.ViewModels.Overlay
 
         public bool ShowServerInfo => _profile.ServerInfo.Enabled && (IsInServer || IsEditing);
 
-        public bool ShowMouseButtons
+        public bool CompactMode
         {
-            get => _profile.ShowMouseButtons;
+            get => _profile.Keystrokes.CompactMode;
             set
             {
-                _profile.ShowMouseButtons = value;
-                OnPropertyChanged(nameof(ShowMouseButtons));
-                Save();
+                _profile.Keystrokes.CompactMode = value;
+                OnPropertyChanged(nameof(CompactMode));
+                OnPropertyChanged(nameof(ShowSpaceAndMouse));
+                OnPropertyChanged(nameof(ShowMouseCps));
+                OnPropertyChanged(nameof(ShowCompactCps));
+                RequestSave();
             }
         }
 
-        public bool ColorPingByLatency
+        public bool ShowCps
         {
-            get => _profile.ColorPingByLatency;
+            get => _profile.Keystrokes.ShowCps;
             set
             {
-                _profile.ColorPingByLatency = value;
-                OnPropertyChanged(nameof(ColorPingByLatency));
+                _profile.Keystrokes.ShowCps = value;
+                OnPropertyChanged(nameof(ShowCps));
+                OnPropertyChanged(nameof(ShowMouseCps));
+                OnPropertyChanged(nameof(ShowCompactCps));
+                OnPropertyChanged(nameof(NeedsClickCounting));
+                RequestSave();
+            }
+        }
+
+        public bool ShowSpaceAndMouse => !CompactMode;
+
+        /// <summary>
+        /// Clicks per second go on the mouse buttons, unless those are hidden
+        /// </summary>
+        public bool ShowMouseCps => ShowCps && !CompactMode;
+
+        public bool ShowCompactCps => ShowCps && CompactMode;
+
+        /// <summary>
+        /// Whether every click has to be counted, which takes listening to the mouse
+        /// </summary>
+        public bool NeedsClickCounting => ShowKeystrokes && ShowCps;
+
+        public double KeyBackgroundOpacity
+        {
+            get => _profile.Keystrokes.BackgroundOpacity;
+            set
+            {
+                _profile.Keystrokes.BackgroundOpacity = Math.Round(Math.Clamp(value, 0, 1), 2);
+                OnPropertyChanged(nameof(KeyBackgroundOpacity));
+                OnPropertyChanged(nameof(KeyBackgroundOpacityText));
+                OnPropertyChanged(nameof(KeyBackground));
+                RequestSave();
+            }
+        }
+
+        public string KeyBackgroundOpacityText => $"{KeyBackgroundOpacity * 100:F0}%";
+
+        public Brush KeyBackground
+        {
+            get
+            {
+                var brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(KeyBackgroundOpacity * 255), 0x08, 0x0B, 0x12));
+                brush.Freeze();
+
+                return brush;
+            }
+        }
+
+        public string HighlightId
+        {
+            get => KeystrokeHighlight.Get(_profile.Keystrokes.Highlight).Id;
+            set
+            {
+                _profile.Keystrokes.Highlight = KeystrokeHighlight.Get(value).Id;
+                OnPropertyChanged(nameof(HighlightId));
+                OnPropertyChanged(nameof(HighlightFill));
+                OnPropertyChanged(nameof(HighlightText));
+                UpdateHighlightOptions();
+                RequestSave();
+            }
+        }
+
+        private void UpdateHighlightOptions()
+        {
+            // called while loading the first profile, before the options exist
+            if (HighlightOptions is null)
+                return;
+
+            foreach (KeystrokeHighlightOption option in HighlightOptions)
+                option.SetSelected(option.Highlight.Id == HighlightId);
+        }
+
+        public Brush HighlightFill => KeystrokeHighlight.Get(HighlightId).Fill;
+
+        public Brush HighlightText => KeystrokeHighlight.Get(HighlightId).Text;
+
+        public bool DynamicPingColor
+        {
+            get => _profile.Ping.DynamicPingColor;
+            set
+            {
+                _profile.Ping.DynamicPingColor = value;
+                OnPropertyChanged(nameof(DynamicPingColor));
                 OnPropertyChanged(nameof(PingQuality));
-                Save();
+                RequestSave();
             }
         }
 
-        public bool ShowServerUptime
+        public bool ShowCountryFlag
         {
-            get => _profile.ShowServerUptime;
+            get => _profile.ServerInfo.ShowCountryFlag;
             set
             {
-                _profile.ShowServerUptime = value;
-                OnPropertyChanged(nameof(ShowServerUptime));
-                Save();
+                _profile.ServerInfo.ShowCountryFlag = value;
+                OnPropertyChanged(nameof(ShowCountryFlag));
+                RequestSave();
             }
         }
 
-        public bool ShowJobId
+        public bool ShowUptimeAndJobId
         {
-            get => _profile.ShowJobId;
+            get => _profile.ServerInfo.ShowUptimeAndJobId;
             set
             {
-                _profile.ShowJobId = value;
-                OnPropertyChanged(nameof(ShowJobId));
-                Save();
-            }
-        }
-
-        public bool ShowServerAddress
-        {
-            get => _profile.ShowServerAddress;
-            set
-            {
-                _profile.ShowServerAddress = value;
-                OnPropertyChanged(nameof(ShowServerAddress));
-                Save();
+                _profile.ServerInfo.ShowUptimeAndJobId = value;
+                OnPropertyChanged(nameof(ShowUptimeAndJobId));
+                RequestSave();
             }
         }
 
@@ -570,6 +753,12 @@ namespace Bloxstrap.UI.ViewModels.Overlay
             set => SetProperty(ref _keyD, value);
         }
 
+        public bool KeySpace
+        {
+            get => _keySpace;
+            set => SetProperty(ref _keySpace, value);
+        }
+
         public bool MouseLeft
         {
             get => _mouseLeft;
@@ -580,6 +769,50 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         {
             get => _mouseRight;
             set => SetProperty(ref _mouseRight, value);
+        }
+
+        public int LeftCps
+        {
+            get => _leftCps;
+            private set
+            {
+                if (SetProperty(ref _leftCps, value))
+                    OnPropertyChanged(nameof(CompactCpsText));
+            }
+        }
+
+        public int RightCps
+        {
+            get => _rightCps;
+            private set
+            {
+                if (SetProperty(ref _rightCps, value))
+                    OnPropertyChanged(nameof(CompactCpsText));
+            }
+        }
+
+        public string CompactCpsText => $"{LeftCps} | {RightCps} CPS";
+
+        /// <summary>
+        /// Counts a press of a mouse button towards its clicks per second
+        /// </summary>
+        public void RegisterClick(bool left) => (left ? _leftClicks : _rightClicks).Enqueue(DateTime.UtcNow);
+
+        /// <summary>
+        /// Drops the clicks that are more than a second old
+        /// </summary>
+        public void UpdateCps()
+        {
+            DateTime cutoff = DateTime.UtcNow - CpsWindow;
+
+            while (_leftClicks.Count > 0 && _leftClicks.Peek() < cutoff)
+                _leftClicks.Dequeue();
+
+            while (_rightClicks.Count > 0 && _rightClicks.Peek() < cutoff)
+                _rightClicks.Dequeue();
+
+            LeftCps = _leftClicks.Count;
+            RightCps = _rightClicks.Count;
         }
         #endregion
 
@@ -594,6 +827,27 @@ namespace Bloxstrap.UI.ViewModels.Overlay
 
                 OnPropertyChanged(nameof(ShowPing));
                 OnPropertyChanged(nameof(ShowServerInfo));
+                OnPropertyChanged(nameof(ServerNote));
+            }
+        }
+
+        /// <summary>
+        /// Explains why the server window has nothing to show, if that is the case
+        /// </summary>
+        public string ServerNote
+        {
+            get
+            {
+                if (_activityWatcher is null)
+                    return "Server details need activity tracking, which is turned off in the launcher settings.";
+
+                if (!IsInServer)
+                    return "Join an experience to see the server you're on.";
+
+                if (!RegionEnabled)
+                    return "Looking up the server's region is turned off in the launcher settings.";
+
+                return string.Empty;
             }
         }
 
@@ -603,7 +857,7 @@ namespace Bloxstrap.UI.ViewModels.Overlay
         {
             get
             {
-                if (_ping is null || !ColorPingByLatency)
+                if (_ping is null || !DynamicPingColor)
                     return PingQuality.Unknown;
 
                 if (_ping <= GoodPing)
@@ -753,32 +1007,48 @@ namespace Bloxstrap.UI.ViewModels.Overlay
             }
         }
 
-        /// <summary>
-        /// Opens the Roblox website in the user's own browser. The overlay has no browser of its own.
-        /// </summary>
-        private void OpenBrowser()
-        {
-            const string LOG_IDENT = "OverlayViewModel::OpenBrowser";
-
-            try
-            {
-                Utilities.ShellExecute($"https://www.{RobloxInterfaces.Deployment.RobloxDomain}/home");
-
-                CloseMenuRequested?.Invoke(false);
-            }
-            catch (Exception ex)
-            {
-                App.Logger.WriteLine(LOG_IDENT, "Failed to open the browser");
-                App.Logger.WriteException(LOG_IDENT, ex);
-            }
-        }
-
         public void Dispose()
         {
             _serverTimer.Stop();
             _serverService?.Dispose();
 
+            // anything still waiting to be written
+            if (_saveTimer.IsEnabled)
+                Save();
+
             GC.SuppressFinalize(this);
         }
+    }
+
+    /// <summary>
+    /// One of the colours on offer for the keystrokes widget, and whether it's the one in use
+    /// </summary>
+    public class KeystrokeHighlightOption : NotifyPropertyChangedViewModel
+    {
+        private readonly Action<string> _select;
+        private bool _isSelected;
+
+        public KeystrokeHighlight Highlight { get; }
+
+        public KeystrokeHighlightOption(KeystrokeHighlight highlight, Action<string> select)
+        {
+            Highlight = highlight;
+            _select = select;
+        }
+
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (SetProperty(ref _isSelected, value) && value)
+                    _select(Highlight.Id);
+            }
+        }
+
+        /// <summary>
+        /// Updates the selection without picking this colour
+        /// </summary>
+        public void SetSelected(bool selected) => SetProperty(ref _isSelected, selected, nameof(IsSelected));
     }
 }
