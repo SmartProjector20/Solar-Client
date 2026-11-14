@@ -53,7 +53,8 @@ namespace Bloxstrap.Integrations
             style &= ~WS_MAXIMIZEBOX;
             style &= ~WS_SYSMENU;
 
-            Rectangle resolution = Screen.PrimaryScreen.Bounds;
+            // the primary screen, or failing that whichever screen Roblox is on
+            Rectangle resolution = (Screen.PrimaryScreen ?? Screen.FromHandle((IntPtr)_hWnd)).Bounds;
 
             PInvoke.SetWindowLong((HWND)_hWnd, (WINDOW_LONG_PTR_INDEX)GWLSTYLE, style);
 

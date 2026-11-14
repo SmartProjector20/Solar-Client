@@ -5,7 +5,8 @@ namespace Bloxstrap.UI.Utility
 {
     public static class WindowScaling
     {
-        public static double ScaleFactor => Screen.PrimaryScreen.Bounds.Width / SystemParameters.PrimaryScreenWidth;
+        // without a primary screen (no display attached), there's nothing to scale for
+        public static double ScaleFactor => (Screen.PrimaryScreen?.Bounds.Width ?? SystemParameters.PrimaryScreenWidth) / SystemParameters.PrimaryScreenWidth;
 
         public static int GetScaledNumber(int number)
         {
